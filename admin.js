@@ -3383,6 +3383,7 @@
       client: () => db,
       authorized: () => authorized,
       user: () => session?.user?.id,
+      session: () => session,
       generation: () => generation,
       showPage,
       errorText,

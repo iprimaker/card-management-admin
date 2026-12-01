@@ -208,15 +208,26 @@ const CARD_ERROR_OPERATIONS_V180 = [
       )
     );
   }
-  function identity() {
-    const cfg = window.APP_CONFIG || {};
-    const host = window.CARD_SHARE_HOST || window.CARD_CONTACT_HOST;
-    const session = host?.session?.();
+  function operationsClaims(bearer) {
+    if (!/^Bearer eyJ[A-Za-z0-9_.-]+$/.test(bearer)) return null;
+    try {
+      const payload = JSON.parse(
+        atob(bearer.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")),
+      );
+      if (payload.iss === OPS + "/auth/v1" && payload.role === "authenticated")
+        return payload;
+    } catch {}
+    return null;
+  }
+  function identity(context) {
+    const session = window.CARD_VISIBILITY_ADMIN_HOST?.session?.();
+    const candidate = context.bearer || "";
+    const claims = operationsClaims(candidate);
+    if (claims) return { database: "operations", bearer: candidate, scope: claims.sub };
+    const current = session?.access_token ? "Bearer " + session.access_token : "";
     return {
-      database: cfg.operationsAdmin
-        ? "operations"
-        : window.CARD_DB?.key || "main",
-      token: session?.access_token || "",
+      database: "operations",
+      bearer: operationsClaims(current) ? current : "",
       scope: session?.user?.id || "anonymous",
     };
   }
@@ -273,16 +284,7 @@ const CARD_ERROR_OPERATIONS_V180 = [
         typeof error === "string" ? error : error?.message || "",
       );
       if (existing) return existing[0];
-      const who = identity();
-      // Scope deduplication to the request's user during authentication transitions.
-      // This local value is never accepted as a server identity or written to a report.
-      try {
-        const token = (context.bearer || "").replace(/^Bearer /, "");
-        const payload = JSON.parse(
-          atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")),
-        );
-        if (/^[0-9a-f-]{36}$/i.test(payload.sub || "")) who.scope = payload.sub;
-      } catch {}
+      const who = identity(context);
       const up = upstreams.has(error?.code) ? error.code : "",
         status = Number(
           error?.status || error?.statusCode || context.status || 0,
@@ -356,11 +358,7 @@ const CARD_ERROR_OPERATIONS_V180 = [
         perMinute = 0;
       }
       if (++perMinute <= 10) {
-        const candidate =
-          context.bearer || (who.token ? "Bearer " + who.token : "");
-        const bearer = /^Bearer eyJ[A-Za-z0-9_.-]+$/.test(candidate)
-          ? candidate
-          : "";
+        const bearer = who.bearer;
         const headers = {
           "Content-Type": "application/json",
           apikey: KEY,
@@ -368,10 +366,10 @@ const CARD_ERROR_OPERATIONS_V180 = [
         };
         const controller = new AbortController(),
           timer = setTimeout(() => controller.abort(), 20000);
-        void nativeFetch(OPS + "/functions/v1/error-report", {
+        void nativeFetch(OPS + "/functions/v1/error-report-relay", {
           method: "POST",
           headers,
-          body: JSON.stringify({ database: who.database, report: record }),
+          body: JSON.stringify({ report: record }),
           signal: controller.signal,
           credentials: "omit",
           cache: "no-store",
@@ -449,7 +447,7 @@ const CARD_ERROR_OPERATIONS_V180 = [
       if (
         url.protocol !== "https:" ||
         !/^[a-z0-9-]+\.supabase\.co$/.test(url.hostname) ||
-        url.pathname.endsWith("/error-report")
+        /\/error-report(?:-relay)?$/.test(url.pathname)
       )
         return nativeFetch(input, options);
       const last = url.pathname.split("/").at(-1);
