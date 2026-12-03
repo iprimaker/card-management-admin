@@ -83,6 +83,7 @@ window.ADMIN_WORKFLOW.mount((host) => {
 </div>
 <label>非公開の理由<select name="reason">
 <option value="secret">シークレット</option>
+<option value="parallel">パラレルカードのため</option>
 <option value="prerelease">発売・配布開始前</option>
 <option value="review">情報を確認中</option>
 </select>
